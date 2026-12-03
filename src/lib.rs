@@ -406,6 +406,8 @@ fn get_quad_context() -> &'static mut miniquad::Context {
 
 struct Stage {
     main_future: Pin<Box<dyn Future<Output = ()>>>,
+    /// The first frame only presents a cleared screen; user code starts on the second.
+    first_frame_done: bool,
 }
 
 impl EventHandler for Stage {
@@ -580,6 +582,19 @@ impl EventHandler for Stage {
         use std::panic;
 
         get_context().begin_frame();
+
+        // Window managers may resize a new window right after it is shown (COSMIC shrinks any
+        // floating window larger than 2/3 of the work area), and the resize event arrives after
+        // the first frame. Drawn at the requested size, that frame would be misplaced in the
+        // smaller window. So the first frame only presents the cleared screen, and user code
+        // starts once the resize has been handled.
+        if !self.first_frame_done {
+            self.first_frame_done = true;
+            let context = get_context();
+            context.end_frame();
+            context.last_frame_time = date::now();
+            return;
+        }
 
         fn maybe_unwind(unwind: bool, f: impl FnOnce() + Sized + panic::UnwindSafe) -> bool {
             if unwind {
@@ -760,6 +775,7 @@ impl Window {
                         }
                     }
                 }),
+                first_frame_done: false,
             }
         });
     }

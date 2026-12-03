@@ -19,9 +19,10 @@ This document tracks the performance, memory, and architectural optimizations co
   - Implemented `EventHandler` for `Box<T: EventHandler + ?Sized>` for backwards compatibility.
 
 ### 3. `rayquad` $\leftrightarrow$ `miniquad` Boundary Optimizations
-- **Cached Window State in `rayquad::Context` & Eliminated Per-Frame `NATIVE_DISPLAY` Locks**:
-  - Cached `dpi_scale` and `blocking_event_loop` alongside `screen_width` and `screen_height` in [`rayquad::Context`](file:///home/tq/Projects/macroquad/src/lib.rs#L178-L181) (initialized in [`Context::new`](file:///home/tq/Projects/macroquad/src/lib.rs#L237-L249) and updated on resize in [`Stage::resize_event`](file:///home/tq/Projects/macroquad/src/lib.rs#L422-L431)).
-  - Updated [`window::screen_width`](file:///home/tq/Projects/macroquad/src/window/mod.rs#L58-L61), [`window::screen_height`](file:///home/tq/Projects/macroquad/src/window/mod.rs#L63-L67), [`window::screen_dpi_scale`](file:///home/tq/Projects/macroquad/src/window/mod.rs#L69-L71), [`window::request_new_screen_size`](file:///home/tq/Projects/macroquad/src/window/mod.rs#L76-L78), [`input::mouse_position`](file:///home/tq/Projects/macroquad/src/input/mod.rs#L383-L388), [`Context::pixel_perfect_projection_matrix`](file:///home/tq/Projects/macroquad/src/lib.rs#L368-L379), [`QuadGl::draw`](file:///home/tq/Projects/macroquad/src/quad_gl.rs#L780-L783), [`GrabScreenTexture::end`](file:///home/tq/Projects/macroquad/src/quad_gl.rs#L271-L273), and [`text::camera_font_scale`](file:///home/tq/Projects/macroquad/src/text/mod.rs#L1063-L1065) to read directly from `rayquad::Context` with **zero `NATIVE_DISPLAY` `Mutex` locks** during frame execution.
+- **Window Size Is Read Live, Not Cached** (reverted an earlier cache):
+  - `screen_width`, `screen_height`, `screen_dpi_scale`, the default projection, the render pass size, mouse/touch normalization and `text::camera_font_scale` read `miniquad::window::screen_size()` / `dpi_scale()` directly (`logical_screen_size` in `src/lib.rs`). Each is one uncontended `NATIVE_DISPLAY` lock.
+  - The cache only changed in `Stage::resize_event`, which arrives after miniquad already has the new size, so for a frame after a resize layout and projection used different sizes (UI drawn off-centre). `blocking_event_loop` is still cached.
+- **Cursor Grab Applied on Change**:
   - Removed the unconditional per-frame `miniquad::window::set_cursor_grab(get_context().cursor_grabbed)` from [`Stage::update`](file:///home/tq/Projects/macroquad/src/lib.rs#L574-L577), which was locking `NATIVE_DISPLAY`, sending a `Request::SetCursorGrab` over the `mpsc` channel, and triggering `XUngrabPointer` + `XFlush` on X11 every single frame. Instead, cursor grab is applied on change in [`set_cursor_grab`](file:///home/tq/Projects/macroquad/src/input/mod.rs#L371-L375) and re-applied on window restore in [`Stage::window_restored_event`](file:///home/tq/Projects/macroquad/src/lib.rs#L631-L636).
 - **Eliminated `Bindings` Heap Allocations in `QuadGl` ([`src/quad_gl.rs`](file:///home/tq/Projects/macroquad/src/quad_gl.rs#L100-L105), [`src/quad_gl.rs`](file:///home/tq/Projects/macroquad/src/quad_gl.rs#L617-L621), [`src/quad_gl.rs`](file:///home/tq/Projects/macroquad/src/quad_gl.rs#L844-L869))**:
   - Replaced `draw_calls_bindings: Vec<Bindings>` with `Vec<DrawCallBindings>` storing flat `Copy` buffer handles `(vertex_buffer: BufferId, index_buffer: BufferId)`, and passed a stack-allocated `[TextureId; MAX_SHADERSTAGE_IMAGES]` slice directly to `ctx.apply_bindings_from_slice(...)`.
@@ -73,9 +74,15 @@ This document tracks the performance, memory, and architectural optimizations co
 
 ## Deferred / Open Issues
 
+### 0. First Frame Is Skipped Because Window Managers Resize New Windows
+- A window manager may resize a window right after it is shown. COSMIC (cosmic-comp, `src/shell/layout/floating/mod.rs`, `map_anchored`) shrinks any new floating window wider or taller than 2/3 of the work area to exactly 2/3, e.g. a 1600x900 or 1920x1080 request becomes 1280x630 on a 1920x1080 screen with panel and dock. This happens on Wayland and on X11 through XWayland.
+- The X11 backend reads the window size right after `XMapWindow` (`miniquad/src/native/linux_x11.rs`), before the window manager has resized it. The resize arrives as a `ConfigureNotify` after the first frame, so that frame was drawn at the requested size into a smaller window: GL anchors it bottom-left and the content shows shifted up and right for one frame.
+- Current fix: `Stage::draw` (`src/lib.rs`) presents only a cleared screen on the first frame and starts user code on the second, by which time the resize has been processed. This is a timing assumption, not a guarantee: a slower window manager could still resize later, which rayquad handles like any resize.
+- Proper fix, if this comes back: in the X11 startup, wait for `MapNotify` (and process the pending `ConfigureNotify`) before querying the window size and running the first frame. Check the Wayland backend's first `xdg_toplevel.configure` handling the same way.
+
 ### 1. `NATIVE_DISPLAY` `Mutex` in `miniquad` (Cross-Platform)
 - **Location**: [`miniquad/src/lib.rs`](file:///home/tq/Projects/macroquad/miniquad/src/lib.rs#L101-L124) (`static NATIVE_DISPLAY: OnceLock<Mutex<native::NativeDisplayData>>`)
-- **Status**: All per-frame/hot-path locks from `rayquad` have been eliminated by caching `screen_width`, `screen_height`, `dpi_scale`, and `blocking_event_loop` in `rayquad::Context`.
+- **Status**: `rayquad` reads the window size and DPI scale through this lock on purpose (a cached copy went stale between a resize and its event; see Implemented Optimizations §3). `blocking_event_loop` is still cached.
 - **Remaining Opportunity**: Inside `miniquad` itself, `OnceLock<Mutex<NativeDisplayData>>` and `mpsc::Sender<Request>` can optionally be replaced with `thread_local! { RefCell<Option<NativeDisplayData>> }` and a plain `Vec<Request>` since `miniquad`'s event loop is single-threaded.
 
 ### 2. `Box<dyn Fn(Request) + Send>` on Android in `NativeDisplayData`
