@@ -380,7 +380,7 @@ pub fn show_mouse(shown: bool) {
 /// Return mouse position in pixels.
 pub fn mouse_position() -> (f32, f32) {
     let context = get_context();
-    let dpi = context.dpi_scale;
+    let dpi = miniquad::window::dpi_scale();
 
     (context.mouse_position.x / dpi, context.mouse_position.y / dpi)
 }
@@ -389,7 +389,7 @@ pub fn mouse_position() -> (f32, f32) {
 pub fn mouse_position_local() -> Vec2 {
     let context = get_context();
 
-    to_local(context, context.mouse_position / context.dpi_scale)
+    to_local(context.mouse_position / miniquad::window::dpi_scale())
 }
 
 /// Returns the difference between the current mouse position and the mouse position on the previous frame.
@@ -400,8 +400,8 @@ pub fn mouse_delta_position() -> Vec2 {
     let last_position = context.last_mouse_position.unwrap_or(current_position);
 
     // Calculate the delta
-    let dpi = context.dpi_scale;
-    to_local(context, last_position / dpi) - to_local(context, current_position / dpi)
+    let dpi = miniquad::window::dpi_scale();
+    to_local(last_position / dpi) - to_local(current_position / dpi)
 }
 
 /// This is set to true by default, meaning touches will raise mouse events in addition to raising touch events.
@@ -428,7 +428,7 @@ pub fn touches_local() -> Vec<Touch> {
         .touches
         .iter()
         .map(|touch| Touch {
-            position: to_local(context, touch.position),
+            position: to_local(touch.position),
             ..touch.clone()
         })
         .collect()
@@ -529,11 +529,9 @@ pub fn is_mouse_button_released(btn: MouseButton) -> bool {
 }
 
 /// Convert a position in pixels to a position in the range [-1; 1].
-fn to_local(context: &crate::Context, pixel_pos: Vec2) -> Vec2 {
-    Vec2::new(
-        pixel_pos.x / context.logical_width,
-        pixel_pos.y / context.logical_height,
-    ) * 2.0
+fn to_local(pixel_pos: Vec2) -> Vec2 {
+    let (width, height) = crate::logical_screen_size();
+    Vec2::new(pixel_pos.x / width, pixel_pos.y / height) * 2.0
         - Vec2::new(1.0, 1.0)
 }
 

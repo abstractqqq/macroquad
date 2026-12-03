@@ -176,13 +176,6 @@ pub(crate) mod thread_assert {
 struct Context {
     audio_context: audio::AudioContext,
 
-    screen_width: f32,
-    screen_height: f32,
-    dpi_scale: f32,
-    /// `screen_width / dpi_scale`, cached on resize
-    logical_width: f32,
-    /// `screen_height / dpi_scale`, cached on resize
-    logical_height: f32,
     blocking_event_loop: bool,
 
     simulate_mouse_with_touch: bool,
@@ -238,8 +231,6 @@ impl Context {
         draw_call_index_capacity: usize,
     ) -> Context {
         let mut ctx = miniquad::window::new_rendering_backend();
-        let (screen_width, screen_height) = miniquad::window::screen_size();
-        let dpi_scale = miniquad::window::dpi_scale();
         let blocking_event_loop = miniquad::window::blocking_event_loop();
         let now = miniquad::date::now();
 
@@ -247,11 +238,6 @@ impl Context {
         let default_font = text::load_default_font(&mut ctx, default_filter_mode);
 
         Context {
-            screen_width,
-            screen_height,
-            dpi_scale,
-            logical_width: screen_width / dpi_scale,
-            logical_height: screen_height / dpi_scale,
             blocking_event_loop,
 
             simulate_mouse_with_touch: true,
@@ -352,10 +338,11 @@ impl Context {
     }
 
     pub(crate) fn pixel_perfect_projection_matrix(&self) -> glam::Mat4 {
+        let (width, height) = logical_screen_size();
         glam::camera::rh::proj::opengl::orthographic(
             0.,
-            self.logical_width,
-            self.logical_height,
+            width,
+            height,
             0.,
             -1.,
             1.,
@@ -372,7 +359,7 @@ impl Context {
 
     pub(crate) fn perform_render_passes(&mut self) {
         let matrix = self.projection_matrix();
-        let screen_size = (self.screen_width, self.screen_height);
+        let screen_size = miniquad::window::screen_size();
         let time = (miniquad::date::now() - self.start_time) as f32;
 
         self.gl
@@ -385,6 +372,17 @@ impl Context {
         let texture = texture.map(|t| self.raw_miniquad_id(&t.texture));
         self.gl.texture_id(texture);
     }
+}
+
+/// Window size in logical pixels (framebuffer pixels / DPI scale), read live from miniquad.
+///
+/// Not cached: miniquad updates its size as soon as the OS resizes the window, while
+/// `resize_event` arrives later. A cached copy disagreed with the real framebuffer for a frame
+/// after startup or a resize, so layout and projection used different sizes.
+pub(crate) fn logical_screen_size() -> (f32, f32) {
+    let (width, height) = miniquad::window::screen_size();
+    let dpi = miniquad::window::dpi_scale();
+    (width / dpi, height / dpi)
 }
 
 #[no_mangle]
@@ -412,14 +410,10 @@ struct Stage {
 
 impl EventHandler for Stage {
     fn resize_event(&mut self, width: f32, height: f32) {
-        let context = get_context();
-        context.screen_width = width;
-        context.screen_height = height;
-        context.dpi_scale = miniquad::window::dpi_scale();
-        context.logical_width = width / context.dpi_scale;
-        context.logical_height = height / context.dpi_scale;
-
-        if context.blocking_event_loop {
+        // The size is not cached: miniquad already has the new size before this event arrives,
+        // and every reader asks miniquad directly (see `logical_screen_size`).
+        let _ = (width, height);
+        if get_context().blocking_event_loop {
             miniquad::window::schedule_update();
         }
     }

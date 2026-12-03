@@ -913,16 +913,11 @@ impl QuadGl {
 
     /// Submits the batched draw calls.
     ///
-    /// Reads the screen size and time from the global context. Inside the
+    /// Reads the screen size from miniquad and the time from the global context. Inside the
     /// crate use [`Self::submit`], which takes them as arguments.
     pub fn draw(&mut self, ctx: &mut miniquad::Context, projection: glam::Mat4) {
-        let (screen_size, time) = {
-            let context = crate::get_context();
-            (
-                (context.screen_width, context.screen_height),
-                crate::time::get_time() as f32,
-            )
-        };
+        let screen_size = miniquad::window::screen_size();
+        let time = crate::time::get_time() as f32;
         self.submit(ctx, projection, screen_size, time);
     }
 

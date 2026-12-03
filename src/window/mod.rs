@@ -57,26 +57,25 @@ pub unsafe fn get_internal_gl<'a>() -> InternalGlContext<'a> {
 }
 
 pub fn screen_width() -> f32 {
-    get_context().logical_width
+    crate::logical_screen_size().0
 }
 
 pub fn screen_height() -> f32 {
-    get_context().logical_height
+    crate::logical_screen_size().1
 }
 
 pub fn screen_dpi_scale() -> f32 {
-    get_context().dpi_scale
+    miniquad::window::dpi_scale()
 }
 
 /// Request the window size to be the given value. This takes DPI into account.
 ///
 /// Note that the OS might decide to give a different size. Additionally, the size in rayquad won't be updated until the next `next_frame().await`.
 pub fn request_new_screen_size(width: f32, height: f32) {
-    let dpi = get_context().dpi_scale;
+    let dpi = miniquad::window::dpi_scale();
     miniquad::window::set_window_size((width * dpi) as u32, (height * dpi) as u32);
-    // We do not set the context.screen_width and context.screen_height here.
-    // After `set_window_size` is called, EventHandlerFree::resize will be invoked, setting the size correctly.
-    // Because the OS might decide to give a different screen dimension, setting the context.screen_* here would be confusing.
+    // `screen_width`/`screen_height` read the size from miniquad, so they report whatever size
+    // the OS actually gives the window.
 }
 
 /// Toggle whether the window is fullscreen.

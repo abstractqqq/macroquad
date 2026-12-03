@@ -1095,7 +1095,7 @@ pub fn set_default_font(font: Font) {
 
 pub fn camera_font_scale(world_font_size: f32) -> (u16, f32, f32) {
     let context = get_context();
-    let (screen_width, screen_height) = (context.screen_width, context.screen_height);
+    let (screen_width, screen_height) = miniquad::window::screen_size();
     let camera_space = context
         .projection_matrix()
         .inverse()
