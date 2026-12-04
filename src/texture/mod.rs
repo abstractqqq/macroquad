@@ -9,6 +9,7 @@ use crate::slotmap::{DefaultKey as TextureSlotId, SlotMap};
 use glam::{vec2, Vec2};
 use std::{io::Cursor, sync::Arc};
 
+mod png_rgb;
 mod qoi;
 
 pub(crate) use qoi::decode_qoi_rgba8;
@@ -22,8 +23,27 @@ const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 pub const MAX_PNG_PIXELS: usize = 64 * 1024 * 1024;
 
 pub(crate) fn decode_png_rgba8(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>), Error> {
+    if let Some(decoded) = png_rgb::decode(bytes)? {
+        return Ok(decoded);
+    }
+    decode_png_rgba8_general(bytes)
+}
+
+/// Benchmark hooks: the fast path alone (`None` if it does not apply) and the general decoder.
+#[doc(hidden)]
+pub fn bench_decode_png_fast(bytes: &[u8]) -> Option<(u16, u16, Vec<u8>)> {
+    png_rgb::decode(bytes).unwrap()
+}
+#[doc(hidden)]
+pub fn bench_decode_png_general(bytes: &[u8]) -> (u16, u16, Vec<u8>) {
+    decode_png_rgba8_general(bytes).unwrap()
+}
+
+/// General PNG decoder (`png` crate) for everything the fast path does not handle.
+fn decode_png_rgba8_general(bytes: &[u8]) -> Result<(u16, u16, Vec<u8>), Error> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
     // CRC32/Adler-32 verification only catches corrupted files; skip it in release builds.
     #[cfg(not(debug_assertions))]
     decoder.ignore_checksums(true);
@@ -1030,5 +1050,32 @@ mod png_tests {
             !matches!(err, Error::UnknownError(msg) if msg.contains("MAX_PNG_PIXELS")),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn rgb_fast_path_matches_png_crate_for_every_filter() {
+        let (w, h) = (37u32, 23u32);
+        let rgb: Vec<u8> = (0..w * h * 3)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8 ^ (i / 7) as u8)
+            .collect();
+        for filter in [
+            png::Filter::NoFilter,
+            png::Filter::Sub,
+            png::Filter::Up,
+            png::Filter::Avg,
+            png::Filter::Paeth,
+            png::Filter::Adaptive,
+        ] {
+            let mut encoded = Vec::new();
+            let mut encoder = png::Encoder::new(&mut encoded, w, h);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_filter(filter);
+            encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
+
+            let fast = png_rgb::decode(&encoded).unwrap().expect("RGB8 takes the fast path");
+            let general = decode_png_rgba8_general(&encoded).unwrap();
+            assert!(fast == general, "{filter:?}");
+        }
     }
 }
