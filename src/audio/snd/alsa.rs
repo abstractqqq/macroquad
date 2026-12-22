@@ -16,6 +16,10 @@ mod consts {
     pub const RATE: u32 = 44100;
     pub const CHANNELS: u32 = 2;
     pub const PCM_BUFFER_SIZE: ::std::os::raw::c_ulong = 4096;
+    /// Preferred frames per period (about 23 ms), a quarter of the buffer. Left unset, the
+    /// device picks its own: PipeWire's ALSA plugin can choose about 5 ms and then run its
+    /// whole graph at that rate, where a short system stall is audible as a crackle.
+    pub const PCM_PERIOD_SIZE: ::std::os::raw::c_ulong = 1024;
 }
 
 /// Opens and configures the PCM device. Returns an error (never panics) so the
@@ -70,6 +74,16 @@ unsafe fn configure_pcm_device(pcm_handle: *mut sys::snd_pcm_t) -> Result<(), &'
     {
         return Err("Can't set rate.");
     }
+
+    // Only a preference, so failure is ignored and the device keeps its own period. Set after
+    // the buffer size, which matters more.
+    let mut period = consts::PCM_PERIOD_SIZE;
+    sys::snd_pcm_hw_params_set_period_size_near(
+        pcm_handle,
+        hw_params,
+        &mut period,
+        std::ptr::null_mut(),
+    );
 
     // Write parameters
     if sys::snd_pcm_hw_params(pcm_handle, hw_params) < 0 {

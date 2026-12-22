@@ -66,6 +66,12 @@ extern "C" {
         params: *mut snd_pcm_hw_params_t,
         val: snd_pcm_uframes_t,
     ) -> c_int;
+    pub fn snd_pcm_hw_params_set_period_size_near(
+        pcm: *mut snd_pcm_t,
+        params: *mut snd_pcm_hw_params_t,
+        val: *mut snd_pcm_uframes_t,
+        dir: *mut c_int,
+    ) -> c_int;
     pub fn snd_pcm_hw_params_set_channels(
         pcm: *mut snd_pcm_t,
         params: *mut snd_pcm_hw_params_t,
